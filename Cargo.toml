@@ -1,0 +1,59 @@
+[package]
+name = "zen-rust-browser"
+version = "0.1.0"
+description = "A lightweight, fast, Zen-browser inspired browser built in Rust with automatic tab suspension"
+edition = "2021"
+license = "MIT"
+
+[features]
+default = []
+# Windows-native WebView2 backend (primary target, requires Windows).
+# wry stays optional so Linux dev boxes build without WebView2/webkit system libs.
+win-webview2 = ["dep:wry"]
+
+[dependencies]
+# UI Framework
+iced = { version = "0.13", features = ["tokio"] }
+
+# Core
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+url = { version = "2.5", features = ["serde"] }
+form_urlencoded = "1"
+anyhow = "1.0"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# System resource monitoring
+sysinfo = "0.30"
+directories = "5.0"
+
+[dependencies.wry]
+version = "0.45"
+optional = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Needed by wry's GTK backend when the win-webview2-style embedded feature is enabled on Linux
+webkit2gtk = { version = "2.0.1", features = ["v2_40"], optional = true }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

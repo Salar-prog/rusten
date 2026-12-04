@@ -1,0 +1,39 @@
+{
+  "name": "browser-gui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser GUI Project - Claude Code configuration replicating opencode setup",
+  "scripts": {
+    "dev": "echo 'Add your dev command here'",
+    "build": "echo 'Add your build command here'",
+    "test": "echo 'Add your test command here'",
+    "lint": "echo 'Add your lint command here'",
+    "typecheck": "echo 'Add your typecheck command here'",
+    "mcp:install": "npm install -g @fre4x/github @playwright/mcp@latest mcp-fetch-server @modelcontextprotocol/server-filesystem @modelcontextprotocol/server-memory @hypnosis/docker-mcp-server @upstash/context7-mcp@latest @coding-solo/godot-mcp",
+    "mcp:list": "claude mcp list",
+    "skills:list": "ls -la .claude/skills/"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/server-filesystem": "^1.0.0",
+    "@modelcontextprotocol/server-memory": "^1.0.0",
+    "@modelcontextprotocol/server-postgres": "^1.0.0",
+    "@fre4x/github": "^1.0.0",
+    "@playwright/mcp": "^1.0.0",
+    "mcp-fetch-server": "^1.0.0",
+    "@hypnosis/docker-mcp-server": "^1.0.0",
+    "@upstash/context7-mcp": "^1.0.0",
+    "@coding-solo/godot-mcp": "^1.0.0",
+    "typescript": "^5.0.0",
+    "typescript-language-server": "^4.0.0",
+    "vscode-json-language-server": "^1.0.0",
+    "vscode-css-language-server": "^1.0.0",
+    "vscode-html-language-server": "^1.0.0",
+    "tailwindcss-language-server": "^1.0.0",
+    "vscode-eslint-language-server": "^1.0.0",
+    "pyright": "^1.0.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "packageManager": "npm@10.0.0"
+}
