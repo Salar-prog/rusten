@@ -44,3 +44,134 @@ pub fn webview2_runtime_available() -> bool {
     }
     false
 }
+
+// ---------------------------------------------------------------------------
+// Native WebView2 pool. Only compiled when `win-webview2` is enabled: it pulls
+// in `wry` (WebView2). The whole module is already Windows-only, so this just
+// adds the feature gate on top.
+// ---------------------------------------------------------------------------
+#[cfg(feature = "win-webview2")]
+mod webview2 {
+    use std::collections::HashMap;
+    use std::num::NonZeroIsize;
+    use std::path::PathBuf;
+
+    use wry::{
+        MemoryUsageLevel, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
+        raw_window_handle,
+    };
+
+    use crate::tab::TabId;
+    use crate::ui::webview_host::WebBackend;
+
+    /// One native WebView per *live* tab, all sharing a single profile
+    /// (`WebContext`) so cookies, cache and logins persist across tabs and
+    /// across app restarts.
+    ///
+    /// This type is `!Send` (a `WebView` owns a COM controller and a child
+    /// HWND), so it lives on `AppState` — which iced keeps on the UI thread —
+    /// and never crosses a `Send` boundary. Suspension destroys the entry (a
+    /// `WebView` is torn down in `Drop`); restoring a suspended tab reloads it
+    /// from the url `TabManager` keeps.
+    pub struct WebViewPool {
+        context: WebContext,
+        views: HashMap<TabId, WebView>,
+        cached_hwnd: Option<NonZeroIsize>,
+    }
+
+    impl WebViewPool {
+        /// `data_dir` (usually the config dir / "webview-data") pins the
+        /// profile; pass `None` for a per-launch temp profile.
+        pub fn new(data_dir: Option<PathBuf>) -> Self {
+            Self {
+                context: WebContext::new(data_dir),
+                views: HashMap::new(),
+                cached_hwnd: None,
+            }
+        }
+
+        /// Cache the parent window's HWND (delivered by `WindowHandleReady`).
+        pub fn set_hwnd(&mut self, hwnd: NonZeroIsize) {
+            self.cached_hwnd = Some(hwnd);
+        }
+
+        /// Rebuild a `raw_window_handle` to our own iced window from the cached
+        /// HWND, so `WebViewBuilder::new_as_child` can parent new WebViews to it.
+        fn parent_handle(&self) -> Option<raw_window_handle::WindowHandle> {
+            let nz = self.cached_hwnd?;
+            let raw = raw_window_handle::RawWindowHandle::Win32(
+                raw_window_handle::Win32WindowHandle::new(nz),
+            );
+            // SAFETY: `nz` is the live HWND of our own iced window, read on the
+            // UI thread, so it belongs to the current thread.
+            Some(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) })
+        }
+
+        /// Ensure a live WebView for `id` pointed at `url`: create the child
+        /// WebView on first use, otherwise just navigate the existing one.
+        pub fn load(&mut self, id: TabId, url: &str) -> Result<(), String> {
+            match self.views.get_mut(&id) {
+                Some(view) => view.load_url(url).map_err(|e| e.to_string()),
+                None => {
+                    let handle = self
+                        .parent_handle()
+                        .ok_or_else(|| "window handle not ready".to_string())?;
+                    let view = WebViewBuilder::new_as_child(&handle)
+                        .with_web_context(&mut self.context)
+                        .with_url(url)
+                        .build()
+                        .map_err(|e| e.to_string())?;
+                    self.views.insert(id, view);
+                    Ok(())
+                }
+            }
+        }
+
+        /// Destroy a tab's WebView (on suspend / close). Dropped on removal.
+        pub fn drop_tab(&mut self, id: TabId) {
+            self.views.remove(&id);
+        }
+
+        /// The product-defining optimisation: the active tab runs at the
+        /// "Normal" memory target, every background tab at "Low".
+        pub fn set_memory_levels(&mut self, active: Option<TabId>) {
+            for (id, view) in self.views.iter() {
+                let level = if Some(*id) == active {
+                    MemoryUsageLevel::Normal
+                } else {
+                    MemoryUsageLevel::Low
+                };
+                let _ = view.set_memory_usage_level(level);
+            }
+        }
+    }
+
+    /// `WebBackend` seam implementation for Windows. The single-URL trait
+    /// methods are no-ops here: real rendering is driven per-tab through
+    /// [`WebViewPool`], which a `dyn WebBackend` cannot carry a `TabId` to.
+    pub struct WebView2Backend {}
+
+    impl WebView2Backend {
+        pub fn new() -> Result<Self, String> {
+            Ok(Self {})
+        }
+    }
+
+    impl WebBackend for WebView2Backend {
+        fn name(&self) -> &str {
+            "webview2"
+        }
+        fn load(&mut self, _url: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize(&mut self, _width: u32, _height: u32) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(feature = "win-webview2")]
+pub use webview2::{WebView2Backend, WebViewPool};

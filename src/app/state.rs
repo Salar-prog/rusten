@@ -8,7 +8,7 @@ use iced::widget::text_input;
 
 use crate::app::config::{Config, UiSection};
 use crate::suspension::{ResourceMonitor, SuspendOutcome, SuspensionPolicy};
-use crate::tab::{TabId, TabManager, WorkspaceId, WorkspaceManager};
+use crate::tab::{Activation, TabId, TabManager, WorkspaceId, WorkspaceManager};
 use crate::ui::webview_host::{self, WebBackend};
 
 /// Everything the UI can ask the app to do (HANDOVER.md §6 step 3).
@@ -43,6 +43,11 @@ pub enum Message {
     /// Raw window event, forwarded by `event::listen_with` (compact-mode
     /// edge-hover and keyboard shortcuts — iced 0.13 has no widget shortcut).
     IcedEvent(iced::event::Event, iced::event::Status),
+    /// (Windows + `win-webview2`) Our window's raw HWND, fetched once at
+    /// startup in `main`, so the native WebView pool can parent a child WebView
+    /// to our own iced window. Only delivered when a real renderer is linked.
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    WindowHandleReady(Option<std::num::NonZeroIsize>),
 }
 
 /// Startup flags handed to `run_with`.
@@ -214,7 +219,7 @@ impl CompactModeState {
 
 /// Per-tab navigation history (in-memory; survives suspension because it
 /// lives beside the tab, not inside the WebView).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct TabHistory {
     pub entries: Vec<String>,
     pub index: usize,
@@ -266,6 +271,12 @@ pub struct AppState {
     pub monitor: ResourceMonitor,
     /// The single rendering seam. `None` until Phase 1 wires a real backend.
     pub backend: Box<dyn WebBackend>,
+    /// (Windows + `win-webview2`) One native WebView per live tab. `!Send`,
+    /// so it lives on `AppState` (UI thread) and never crosses a `Task`
+    /// boundary. The single-URL `backend` trait seam stays for cross-platform
+    /// builds, where this field does not exist.
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    pub webview: crate::platform::windows::WebViewPool,
     pub compact: CompactModeState,
     pub split: SplitState,
     pub glance: Option<GlanceState>,
@@ -282,19 +293,60 @@ impl AppState {
     pub fn init(flags: Flags) -> Self {
         let config = flags.config;
         let policy = config.suspension.to_policy();
-        let workspaces = WorkspaceManager::with_default();
-        let mut tabs = TabManager::new();
+        let mut backend = webview_host::backend_from_config(&config.backend.engine);
         let home = config.ui.home_url.clone();
-        let first = tabs.open(home.clone(), workspaces.active());
 
+        // Restore the saved session (if any): every tab comes back
+        // *suspended* — zero WebView cost until the user clicks one — and
+        // only the saved active tab is revived immediately. A missing or
+        // malformed session file falls back to the fresh home-tab flow.
+        let mut workspaces = WorkspaceManager::with_default();
+        let mut tabs = TabManager::new();
         let mut history = HashMap::new();
-        history.insert(first, TabHistory::default());
-        if let Some(h) = history.get_mut(&first) {
+        let mut address_value = home.clone();
+        let mut restored_active = false;
+
+        if let Some(session) = crate::app::session::Session::load() {
+            workspaces = WorkspaceManager::from_session(session.workspaces, session.active_workspace);
+            for st in &session.tabs {
+                tabs.insert_suspended(st.id, st.url.clone(), st.title.clone(), st.workspace_id);
+                if st.essential {
+                    tabs.set_essential(st.id, true);
+                }
+                history.insert(st.id, st.history.clone());
+            }
+            if let Some(active) = session.active_tab {
+                match tabs.activate(active) {
+                    Activation::Restored { url } => {
+                        let _ = backend.load(&url);
+                        address_value = url;
+                        restored_active = true;
+                    }
+                    Activation::AlreadyLive => {
+                        if let Some(t) = tabs.tab(active) {
+                            address_value = t.url.clone();
+                        }
+                        restored_active = true;
+                    }
+                    Activation::Unknown => {}
+                }
+            }
+        }
+
+        // Fresh start (or a session with no restorable active tab): open the
+        // home tab live and seed its history.
+        if !restored_active {
+            let first = tabs.open(home.clone(), workspaces.active());
+            let mut h = TabHistory::default();
             h.push(&home);
+            history.insert(first, h);
+            address_value = home;
         }
 
         Self {
-            backend: webview_host::backend_from_config(&config.backend.engine),
+            backend,
+            #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+            webview: Self::init_webview_pool(&config),
             compact: CompactModeState::new(&config.ui),
             config,
             policy,
@@ -304,13 +356,54 @@ impl AppState {
             split: SplitState::default(),
             glance: None,
             address_input: text_input::Id::new("browser-address"),
-            address_value: home,
+            address_value,
             history,
             last_suspend: Vec::new(),
             ram_used_percent: 0.0,
             status: String::new(),
         }
     }
+
+    /// (Windows + `win-webview2`) Pin the shared WebView2 profile to a folder
+    /// beside the config dir so cookies/cache survive restarts; fall back to a
+    /// per-launch temp profile if that dir cannot be resolved.
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    fn init_webview_pool(config: &Config) -> crate::platform::windows::WebViewPool {
+        let data_dir = config
+            .save_path()
+            .parent()
+            .map(|d| d.join("webview-data"));
+        crate::platform::windows::WebViewPool::new(data_dir)
+    }
+
+    /// Drive the native WebView pool from `app::update`: navigate a live tab
+    /// (`webview_load`), tear down a suspended/closed one (`webview_drop`),
+    /// and re-assert memory targets (`webview_refresh_memory_levels`). Real
+    /// work only under Windows + `win-webview2`; elsewhere no-op stubs so
+    /// `update()` calls them unconditionally.
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    pub fn webview_load(&mut self, id: TabId, url: &str) {
+        let _ = self.webview.load(id, url);
+    }
+
+    #[cfg(not(all(target_os = "windows", feature = "win-webview2")))]
+    pub fn webview_load(&mut self, _id: TabId, _url: &str) {}
+
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    pub fn webview_drop(&mut self, id: TabId) {
+        self.webview.drop_tab(id);
+    }
+
+    #[cfg(not(all(target_os = "windows", feature = "win-webview2")))]
+    pub fn webview_drop(&mut self, _id: TabId) {}
+
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    pub fn webview_refresh_memory_levels(&mut self) {
+        self.webview.set_memory_levels(self.tabs.active_id());
+    }
+
+    #[cfg(not(all(target_os = "windows", feature = "win-webview2")))]
+    pub fn webview_refresh_memory_levels(&mut self) {}
 
     /// Tabs the suspension engine must not touch beyond its normal exemptions
     /// (the active tab and Essentials are handled inside `TabManager`).
@@ -510,9 +603,11 @@ mod tests {
             config: Config::default(),
         });
         let ws = app.workspaces.active();
-        // Close the default init tab so our test tabs are exact
-        if let Some(first_id) = app.tabs.active_id() {
-            app.tabs.close(first_id);
+        // Close every tab init may have restored from a session file so
+        // our test tabs are exact regardless of disk state.
+        let ids: Vec<TabId> = app.tabs.tabs().iter().map(|t| t.id).collect();
+        for id in ids {
+            app.tabs.close(id);
         }
         let a = app.tabs.open("https://a.example", ws);
         let b = app.tabs.open("https://b.example", ws);

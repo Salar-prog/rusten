@@ -3,15 +3,17 @@
 //! tree, scheduling subscriptions, and setting the theme.
 
 mod config;
+mod session;
 mod state;
 
-pub use state::{AppState, Flags};
+pub use session::Session;
+pub use state::{AppState, Flags, Message};
 
 use iced::widget::{button, column, container, row, stack, text, text_input};
 use iced::{Element, Length, Subscription, Task};
 
-use crate::app::state::{Message, TabHistory};
-use crate::tab::Activation;
+use crate::app::state::TabHistory;
+use crate::tab::{Activation, TabId};
 
 pub fn title(state: &AppState) -> String {
     let active_title = state
@@ -31,6 +33,8 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 state.record_navigation(id, &normalized);
                 state.address_value = normalized.clone();
                 let _ = state.backend.load(&normalized);
+                state.webview_load(id, &normalized);
+                state.webview_refresh_memory_levels();
             }
             state.tabs.touch_active();
             Task::none()
@@ -50,14 +54,19 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             match act {
                 Activation::Restored { url } => {
                     let _ = state.backend.load(&url);
+                    if let Some(id) = state.tabs.active_id() {
+                        state.webview_load(id, &url);
+                    }
                 }
                 Activation::AlreadyLive => {
-                    if let Some(t) = state.tabs.active() {
-                        let _ = state.backend.load(&t.url);
+                    if let Some((tid, u)) = state.tabs.active().map(|t| (t.id, t.url.clone())) {
+                        let _ = state.backend.load(&u);
+                        state.webview_load(tid, &u);
                     }
                 }
                 Activation::Unknown {} => {}
             }
+            state.webview_refresh_memory_levels();
             Task::none()
         }
         Message::CloseTab(id) => {
@@ -65,6 +74,8 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             state.history.remove(&id);
             state.split.prune(&state.tabs);
             state.sync_address();
+            state.webview_drop(id);
+            state.webview_refresh_memory_levels();
             Task::none()
         }
         Message::NewTab => {
@@ -75,12 +86,14 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             state.history_for(id).push(&home);
             state.sync_address();
             let _ = state.backend.load(&home);
+            state.webview_load(id, &home);
+            state.webview_refresh_memory_levels();
             Task::none()
         }
         Message::ReloadTab => {
-            if let Some(t) = state.tabs.active() {
-                let u = t.url.clone();
+            if let Some((tid, u)) = state.tabs.active().map(|t| (t.id, t.url.clone())) {
                 let _ = state.backend.load(&u);
+                state.webview_load(tid, &u);
             }
             state.tabs.touch_active();
             Task::none()
@@ -91,6 +104,8 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     state.tabs.set_url(id, u.clone());
                     state.address_value = u.clone();
                     let _ = state.backend.load(&u);
+                    state.webview_load(id, &u);
+                    state.webview_refresh_memory_levels();
                 }
             }
             Task::none()
@@ -101,6 +116,8 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     state.tabs.set_url(id, u.clone());
                     state.address_value = u.clone();
                     let _ = state.backend.load(&u);
+                    state.webview_load(id, &u);
+                    state.webview_refresh_memory_levels();
                 }
             }
             Task::none()
@@ -115,8 +132,11 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::SuspendTab(id) => {
-            state.tabs.suspend(id);
+            if state.tabs.suspend(id).is_some() {
+                state.webview_drop(id);
+            }
             state.split.prune(&state.tabs);
+            state.webview_refresh_memory_levels();
             Task::none()
         }
         Message::ToggleCompact => {
@@ -156,6 +176,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
         }
         Message::SaveSession => {
             let _ = state.config.save();
+            let _ = Session::capture(state).save();
             state.status = "Session saved.".to_string();
             Task::none()
         }
@@ -167,12 +188,34 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 .tabs
                 .enforce_suspension_policy(state.ram_used_percent, &state.policy, &protected);
             if !outcomes.is_empty() {
+                let suspended: Vec<TabId> = outcomes.iter().map(|o| o.tab_id).collect();
                 state.last_suspend = outcomes;
+                for id in suspended {
+                    state.webview_drop(id);
+                }
             }
+            state.webview_refresh_memory_levels();
             Task::none()
         }
         Message::IcedEvent(event, status) => {
             state.apply_event(&event, status);
+            Task::none()
+        }
+        #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+        Message::WindowHandleReady(nz) => {
+            if let Some(h) = nz {
+                state.webview.set_hwnd(h);
+            }
+            // Prime the active tab's WebView now that the HWND exists
+            // (session restore revived it in `AppState::init` before the
+            // pool could parent a WebView).
+            if let Some(id) = state.tabs.active_id() {
+                if let Some(t) = state.tabs.tab(id) {
+                    if matches!(t.state, crate::tab::state::TabState::Live { .. }) {
+                        state.webview_load(id, &t.url);
+                    }
+                }
+            }
             Task::none()
         }
     }

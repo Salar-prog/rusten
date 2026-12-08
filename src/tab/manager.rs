@@ -62,6 +62,22 @@ impl TabManager {
         id
     }
 
+    /// Like `open_suspended`, but keeps the caller-supplied id (session
+    /// restore: persisting ids keeps per-tab history keys valid across
+    /// save/load cycles).
+    pub fn insert_suspended(
+        &mut self,
+        id: TabId,
+        url: impl Into<String>,
+        title: impl Into<String>,
+        workspace_id: WorkspaceId,
+    ) -> TabId {
+        let mut tab = Tab::suspended(url, title, workspace_id);
+        tab.id = id;
+        self.tabs.push(tab);
+        id
+    }
+
     pub fn close(&mut self, id: TabId) -> bool {
         let before = self.tabs.len();
         self.tabs.retain(|t| t.id != id);

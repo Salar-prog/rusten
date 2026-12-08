@@ -18,9 +18,34 @@ mod ui;
 use crate::app::{AppState, Flags, subscription, theme, title, update, view};
 use iced::Task;
 
+/// One-time startup Task: fetch our own window's raw HWND (Windows only,
+/// `win-webview2` only) so the native WebView pool can parent a child
+/// WebView to our iced window. On every other platform / build this is a
+/// no-op `Task::none()` and `main` behaves exactly as before.
+fn startup_task() -> Task<crate::app::Message> {
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    {
+        iced::window::get_oldest().then(|opt| match opt {
+            Some(id) => iced::window::run_with_handle(id, |handle| {
+                use iced::window::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                let hwnd = match handle.as_raw() {
+                    RawWindowHandle::Win32(w) => Some(w.hwnd),
+                    _ => None,
+                };
+                crate::app::Message::WindowHandleReady(hwnd)
+            }),
+            None => Task::none(),
+        })
+    }
+    #[cfg(not(all(target_os = "windows", feature = "win-webview2")))]
+    {
+        Task::none()
+    }
+}
+
 fn main() -> iced::Result {
     iced::application(title, update, view)
         .subscription(subscription)
         .theme(theme)
-        .run_with(|| (AppState::init(Flags::load()), Task::none()))
+        .run_with(|| (AppState::init(Flags::load()), startup_task()))
 }

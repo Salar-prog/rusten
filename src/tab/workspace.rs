@@ -44,6 +44,20 @@ impl Default for WorkspaceManager {
 }
 
 impl WorkspaceManager {
+    /// Restore constructor (session persistence): adopt the saved
+    /// workspaces and active id. An empty vec falls back to the default
+    /// "Personal" workspace; an unknown active id clamps to the first.
+    pub fn from_session(workspaces: Vec<Workspace>, active: Option<WorkspaceId>) -> Self {
+        if workspaces.is_empty() {
+            return Self::with_default();
+        }
+        let fallback = workspaces[0].id;
+        let active = active
+            .filter(|id| workspaces.iter().any(|w| w.id == *id))
+            .unwrap_or(fallback);
+        Self { workspaces, active }
+    }
+
     pub fn with_default() -> Self {
         let ws = Workspace::new("Personal");
         let id = ws.id;
