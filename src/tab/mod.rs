@@ -4,9 +4,9 @@ pub mod manager;
 pub mod state;
 pub mod workspace;
 
-pub use manager::{SuspendReport, TabManager};
-pub use state::{Tab, TabKind, TabState};
-pub use workspace::{Workspace, WorkspaceManager};
+pub use manager::{Activation, TabManager};
+pub use state::{Snapshot, Tab, TabKind, TabState};
+pub use workspace::{Workspace, WorkspaceId, WorkspaceManager};
 
 /// Stable identifier for a tab across suspend/resume.
 pub type TabId = uuid::Uuid;

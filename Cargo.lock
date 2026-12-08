@@ -4719,6 +4719,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]
@@ -5892,6 +5893,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "directories",
+ "form_urlencoded",
  "iced",
  "serde",
  "serde_json",

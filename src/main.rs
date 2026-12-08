@@ -8,14 +8,19 @@
 
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
-mod app;
 mod platform;
 mod suspension;
 mod tab;
+
+mod app;
 mod ui;
 
-use app::{Browser, Flags};
+use crate::app::{AppState, Flags, subscription, theme, title, update, view};
+use iced::Task;
 
 fn main() -> iced::Result {
-    Browser::run(Flags::load())
+    iced::application(title, update, view)
+        .subscription(subscription)
+        .theme(theme)
+        .run_with(|| (AppState::init(Flags::load()), Task::none()))
 }

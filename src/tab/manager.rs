@@ -197,17 +197,9 @@ impl TabManager {
         let mut chosen: Vec<(TabId, SuspendReason)> = Vec::new();
 
         for (id, idle) in &candidates {
-            let under_pressure = system_ram_used_pct > policy.memory_threshold_percent;
-            let over_cap = live > policy.max_live_tabs;
-            let timed_out = *idle > policy.inactivity_timeout_secs;
-
-            let reason = if under_pressure {
-                SuspendReason::MemoryPressure
-            } else if over_cap {
-                SuspendReason::TabLimit
-            } else if timed_out {
-                SuspendReason::Timeout
-            } else {
+            // Single source of truth for trigger priority (MemoryPressure >
+            // TabLimit > Timeout) lives in SuspensionPolicy::suspend_reason.
+            let Some(reason) = policy.suspend_reason(*idle, live, system_ram_used_pct) else {
                 continue;
             };
             chosen.push((*id, reason));
@@ -251,8 +243,10 @@ mod tests {
         };
         let outcomes = m.enforce_suspension_policy(1.0, &policy, &[]);
 
-        assert_eq!(outcomes.len(), 1, "only the normal background tab suspends");
-        assert_eq!(outcomes[0].tab_id, e, "candidate list skips essentials? no —");
+        // `a` is active and `e` is Essential: both exempt, nothing suspends.
+        assert!(outcomes.is_empty(), "Essentials and the active tab are exempt");
+        assert!(m.tab(e).unwrap().is_live());
+        assert!(m.tab(a).unwrap().is_live());
     }
 
     #[test]

@@ -9,7 +9,25 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::tab::{TabId, TabKind, TabState};
+use crate::tab::TabId;
+
+/// Zen tab kind. Essentials are pinned app-tabs (Gmail, calendar…) and are
+/// the one class the suspension engine must *never* put to sleep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabKind {
+    Normal,
+    Essential,
+}
+
+/// Lifecycle of a tab's rendering surface. The cost difference between these
+/// two variants is the entire point of the browser.
+#[derive(Debug, Clone)]
+pub enum TabState {
+    /// WebView alive: holds a native surface and counts against RAM/CPU.
+    Live { last_active: Instant },
+    /// WebView destroyed: only this cheap metadata survives (0% CPU, <5 MB).
+    Suspended(Snapshot),
+}
 
 /// Everything we remember about a page while its WebView is destroyed.
 /// Restoring a tab re-creates a fresh WebView from this snapshot.
