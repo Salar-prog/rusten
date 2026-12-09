@@ -27,7 +27,7 @@ fn startup_task() -> Task<crate::app::Message> {
     {
         iced::window::get_oldest().then(|opt| match opt {
             Some(id) => iced::window::run_with_handle(id, |handle| {
-                use iced::window::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                use iced::window::raw_window_handle::RawWindowHandle;
                 let hwnd = match handle.as_raw() {
                     RawWindowHandle::Win32(w) => Some(w.hwnd),
                     _ => None,

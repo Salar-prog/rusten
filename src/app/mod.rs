@@ -225,10 +225,18 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             // (session restore revived it in `AppState::init` before the
             // pool could parent a WebView).
             if let Some(id) = state.tabs.active_id() {
-                if let Some(t) = state.tabs.tab(id) {
-                    if matches!(t.state, crate::tab::state::TabState::Live { .. }) {
-                        state.webview_load(id, &t.url);
-                    }
+                let (live, url) = state
+                    .tabs
+                    .tab(id)
+                    .map(|t| {
+                        (
+                            matches!(t.state, crate::tab::state::TabState::Live { .. }),
+                            t.url.clone(),
+                        )
+                    })
+                    .unwrap_or_else(|| (false, String::new()));
+                if live {
+                    state.webview_load(id, &url);
                 }
             }
             state.webview_layout();

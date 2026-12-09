@@ -364,7 +364,7 @@ impl AppState {
         Self {
             backend,
             #[cfg(all(target_os = "windows", feature = "win-webview2"))]
-            webview: Self::init_webview_pool(&config),
+            webview: Self::init_webview_pool(),
             #[cfg(all(target_os = "windows", feature = "win-webview2"))]
             window_size: iced::Size::new(1024.0, 768.0),
             compact: CompactModeState::new(&config.ui),
@@ -388,9 +388,8 @@ impl AppState {
     /// beside the config dir so cookies/cache survive restarts; fall back to a
     /// per-launch temp profile if that dir cannot be resolved.
     #[cfg(all(target_os = "windows", feature = "win-webview2"))]
-    fn init_webview_pool(config: &Config) -> crate::platform::windows::WebViewPool {
-        let data_dir = config
-            .save_path()
+    fn init_webview_pool() -> crate::platform::windows::WebViewPool {
+        let data_dir = Config::save_path()
             .parent()
             .map(|d| d.join("webview-data"));
         crate::platform::windows::WebViewPool::new(data_dir)

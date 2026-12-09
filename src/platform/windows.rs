@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use windows::core::BOOL;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
@@ -16,16 +15,13 @@ pub fn current_process_working_set_bytes() -> Option<u64> {
     unsafe {
         let handle = HANDLE(GetCurrentProcess().0);
         let mut counters = PROCESS_MEMORY_COUNTERS::default();
-        let ok: BOOL = GetProcessMemoryInfo(
+        GetProcessMemoryInfo(
             handle,
             &mut counters,
             std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-        );
-        if ok.as_bool() {
-            Some(counters.WorkingSetSize as u64)
-        } else {
-            None
-        }
+        )
+        .map(|_| counters.WorkingSetSize as u64)
+        .ok()
     }
 }
 
@@ -66,10 +62,8 @@ mod webview2 {
 
     // Native screenshot capture via ICoreWebView2::CapturePreview (PNG bytes).
     // This runs while the WebView is still alive — before drop_tab().
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        CapturePreviewCompletedHandler,
-        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
-    };
+    use webview2_com::CapturePreviewCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG;
     use windows::Win32::System::Com::{IStream, STATSTG, STATFLAG_DEFAULT, STREAM_SEEK_SET};
     use windows::Win32::UI::Shell::SHCreateMemStream;
 
@@ -104,27 +98,25 @@ mod webview2 {
             self.cached_hwnd = Some(hwnd);
         }
 
-        /// Rebuild a `raw_window_handle` to our own iced window from the cached
-        /// HWND, so `WebViewBuilder::new_as_child` can parent new WebViews to it.
-        fn parent_handle(&self) -> Option<raw_window_handle::WindowHandle> {
-            let nz = self.cached_hwnd?;
-            let raw = raw_window_handle::RawWindowHandle::Win32(
-                raw_window_handle::Win32WindowHandle::new(nz),
-            );
-            // SAFETY: `nz` is the live HWND of our own iced window, read on the
-            // UI thread, so it belongs to the current thread.
-            Some(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) })
-        }
-
         /// Ensure a live WebView for `id` pointed at `url`: create the child
         /// WebView on first use, otherwise just navigate the existing one.
         pub fn load(&mut self, id: TabId, url: &str) -> Result<(), String> {
             match self.views.get_mut(&id) {
                 Some(view) => view.load_url(url).map_err(|e| e.to_string()),
                 None => {
-                    let handle = self
-                        .parent_handle()
+                    // Copy the HWND out first: `new_as_child` takes `&self` on
+                    // the handle, but `with_web_context` needs `&mut self`, so
+                    // the handle must not still borrow `self`.
+                    let nz = *self
+                        .cached_hwnd
+                        .as_ref()
                         .ok_or_else(|| "window handle not ready".to_string())?;
+                    let raw = raw_window_handle::RawWindowHandle::Win32(
+                        raw_window_handle::Win32WindowHandle::new(nz),
+                    );
+                    // SAFETY: `nz` is the live HWND of our own iced window,
+                    // read on the UI thread, so it belongs to this thread.
+                    let handle = unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) };
                     let view = WebViewBuilder::new_as_child(&handle)
                         .with_web_context(&mut self.context)
                         .with_url(url)
@@ -192,6 +184,12 @@ mod webview2 {
             let webview: _ = unsafe { controller.CoreWebView2() }.ok()?;
             let stream: IStream = unsafe { SHCreateMemStream(None) }?;
 
+            // The capture closure is `move` (the generated
+            // `wait_for_async_operation` takes `Box<dyn FnOnce>` with no
+            // lifetime, so it must own its captures), but `stream` is still
+            // used below to read the PNG back — hand the closure its own
+            // cheap handle copy (ICOM handles clone as a pointer copy).
+            let capture_stream = stream.clone();
             // One-field completed closure: CapturePreviewCompletedHandler(interface, HRESULT)
             // -> arg_1 = HRESULT -> ClosureArg::Output = windows::core::Result<()>
             // Completed closure type: Box<dyn FnOnce(windows::core::Result<()>) -> windows::core::Result<()>>
@@ -200,7 +198,7 @@ mod webview2 {
                     webview
                         .CapturePreview(
                             COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
-                            &stream,
+                            &capture_stream,
                             &handler,
                         )
                         .map_err(Into::into) // windows::core::Error -> webview2_com::Error
