@@ -43,7 +43,63 @@ fn startup_task() -> Task<crate::app::Message> {
     }
 }
 
-fn main() -> iced::Result {
+/// Startup diagnostics: a release build of this app is a GUI-subsystem exe
+/// (`windows_subsystem = "windows"` above) with `panic = "abort"` and no
+/// console — so a panic, or an iced::Error out of `run`, would otherwise
+/// terminate the process with zero visible output (no window, no error).
+/// This makes both observable:
+/// - a panic writes `zen-rust-browser-panic.log` next to the exe (and
+///   prints it when a console is attached, e.g. a debug build),
+/// - a failed startup prints the error instead of exiting silently.
+fn install_startup_diagnostics() {
+    std::panic::set_hook(Box::new(|info| {
+        let msg = describe_panic(info);
+        eprintln!("{msg}");
+        // Next to the exe is where a test unpack will look; fall back to
+        // the CWD if that directory is not writable.
+        let exe_log = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("zen-rust-browser-panic.log")));
+        let target =
+            exe_log.unwrap_or_else(|| std::path::PathBuf::from("zen-rust-browser-panic.log"));
+        let _ = std::fs::write(&target, &msg);
+    }));
+}
+
+fn describe_panic(info: &std::panic::PanicHookInfo) -> String {
+    let payload = info
+        .payload()
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| info.payload().downcast_ref::<String>().map(|s| s.clone()))
+        .unwrap_or_else(|| "unknown panic".to_string());
+    let location = info
+        .location()
+        .map(|l| l.to_string())
+        .unwrap_or_default();
+    let backtrace = std::backtrace::Backtrace::capture().to_string();
+    format!(
+        "panic: {payload}\n  at {location}\n\nbacktrace:\n{backtrace}\n"
+    )
+}
+
+fn main() {
+    install_startup_diagnostics();
+    if let Err(e) = run() {
+        let msg = format!("zen-rust-browser: startup failed: {e:?}");
+        eprintln!("{msg}");
+        // A release build is GUI-subsystem with no console, so a failed
+        // startup would otherwise exit silently — write the reason next to
+        // the exe where the test run will look.
+        if let Some(dir) =
+            std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        {
+            let _ = std::fs::write(dir.join("zen-rust-browser-startup.log"), &msg);
+        }
+    }
+}
+
+fn run() -> iced::Result {
     iced::application(title, update, view)
         .subscription(subscription)
         .theme(theme)
