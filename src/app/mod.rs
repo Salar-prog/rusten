@@ -293,7 +293,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         target_os = "windows",
         feature = "win-webview2"
     )) {
-        container(text("").size(0))
+        container(iced::widget::space())
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
@@ -377,7 +377,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             .width(sidebar_width)
             .height(Length::Fill)
     } else {
-        container(text("").size(0))
+        container(iced::widget::space())
             .width(0)
             .height(Length::Fill)
     };
