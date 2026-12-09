@@ -11,6 +11,14 @@ use crate::suspension::{ResourceMonitor, SuspendOutcome, SuspensionPolicy};
 use crate::tab::{Activation, TabId, TabManager, WorkspaceId, WorkspaceManager};
 use crate::ui::webview_host::{self, WebBackend};
 
+/// Geometry shared between the iced layout and the native WebView rect — see
+/// `AppState::webview_layout`. The iced nav bar is drawn at exactly
+/// `NAV_BAR_HEIGHT` and the webview area begins `CONTENT_GAP` below it, so
+/// these two values must never drift apart.
+pub const NAV_BAR_HEIGHT: f32 = 44.0;
+/// Gap between the nav bar and the webview/content area.
+pub const CONTENT_GAP: f32 = 12.0;
+
 /// Everything the UI can ask the app to do (HANDOVER.md §6 step 3).
 ///
 /// `AddressSubmit` is the one addition to the handover list: `TextInput`'s
@@ -48,6 +56,11 @@ pub enum Message {
     /// to our own iced window. Only delivered when a real renderer is linked.
     #[cfg(all(target_os = "windows", feature = "win-webview2"))]
     WindowHandleReady(Option<std::num::NonZeroIsize>),
+    /// (Windows + `win-webview2`) The window was resized; reposition the
+    /// native child WebViews into the new content rect (subscribed to via
+    /// `iced::window::resize_events()`).
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    WindowResized(iced::Size),
 }
 
 /// Startup flags handed to `run_with`.
@@ -287,6 +300,11 @@ pub struct AppState {
     pub last_suspend: Vec<SuspendOutcome>,
     pub ram_used_percent: f32,
     pub status: String,
+    /// (Windows + `win-webview2`) Current window size, fed by
+    /// `Message::WindowResized` so `webview_layout()` can compute the native
+    /// content rect without async window queries.
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    pub window_size: iced::Size,
 }
 
 impl AppState {
@@ -347,6 +365,8 @@ impl AppState {
             backend,
             #[cfg(all(target_os = "windows", feature = "win-webview2"))]
             webview: Self::init_webview_pool(&config),
+            #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+            window_size: iced::Size::new(1024.0, 768.0),
             compact: CompactModeState::new(&config.ui),
             config,
             policy,
@@ -416,6 +436,30 @@ impl AppState {
     pub fn webview_capture(&self, _id: TabId) -> Option<Vec<u8>> {
         None
     }
+
+    /// Position the live child WebViews into the content rect and hide the
+    /// background ones (which stops their compositing — the source of the
+    /// "0% CPU on background tabs" promise). Called after tab changes and
+    /// on window resize / compact toggle so the native views track the iced
+    /// layout. No-op on non-Windows builds.
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    pub fn webview_layout(&mut self) {
+        let shown = if self.compact.sidebar_shown() {
+            self.config.ui.sidebar_width
+        } else {
+            0.0
+        };
+        let x = shown;
+        let y = NAV_BAR_HEIGHT + CONTENT_GAP;
+        let w = self.window_size.width - x;
+        let h = self.window_size.height - y;
+        if w > 0.0 && h > 0.0 {
+            self.webview.relayout(self.tabs.active_id(), x, y, w, h);
+        }
+    }
+
+    #[cfg(not(all(target_os = "windows", feature = "win-webview2")))]
+    pub fn webview_layout(&mut self) {}
 
     /// Tabs the suspension engine must not touch beyond its normal exemptions
     /// (the active tab and Essentials are handled inside `TabManager`).
@@ -496,6 +540,9 @@ impl AppState {
                         // dispatched here; the rest are handled in update().
                         if matches!(msg, Message::ToggleCompact) {
                             self.compact.toggle();
+                            // The sidebar width just changed, so the native
+                            // content rect moved with it.
+                            self.webview_layout();
                             return iced::event::Status::Captured;
                         }
                     }

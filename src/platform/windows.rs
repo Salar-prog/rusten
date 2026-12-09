@@ -141,6 +141,33 @@ mod webview2 {
             self.views.remove(&id);
         }
 
+        /// Position every live WebView into the content rect and make only
+        /// the active view visible. wry converts the logical coordinates to
+        /// physical using the parent HWND's DPI internally, so these are iced
+        /// logical pixels. Child views only (`new_as_child`), which is how we
+        /// build them.
+        ///
+        /// Hiding the background views is where the "0% CPU on suspended /
+        /// background tabs" promise comes from: `SetIsVisible(false)` stops
+        /// compositing for that view.
+        pub fn relayout(
+            &mut self,
+            active: Option<TabId>,
+            x: f32,
+            y: f32,
+            w: f32,
+            h: f32,
+        ) {
+            let rect = wry::Rect {
+                position: wry::dpi::LogicalPosition::new(x, y).into(),
+                size: wry::dpi::LogicalSize::new(w, h).into(),
+            };
+            for (id, view) in self.views.iter() {
+                let _ = view.set_bounds(rect);
+                let _ = view.set_visible(Some(*id) == active);
+            }
+        }
+
         /// The product-defining optimisation: the active tab runs at the
         /// "Normal" memory target, every background tab at "Low".
         pub fn set_memory_levels(&mut self, active: Option<TabId>) {

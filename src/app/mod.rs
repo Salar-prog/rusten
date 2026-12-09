@@ -12,7 +12,7 @@ pub use state::{AppState, Flags, Message};
 use iced::widget::{button, column, container, row, stack, text, text_input};
 use iced::{Element, Length, Subscription, Task};
 
-use crate::app::state::TabHistory;
+use crate::app::state::{CONTENT_GAP, NAV_BAR_HEIGHT, TabHistory};
 use crate::tab::{Activation, TabId};
 
 pub fn title(state: &AppState) -> String {
@@ -35,6 +35,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 let _ = state.backend.load(&normalized);
                 state.webview_load(id, &normalized);
                 state.webview_refresh_memory_levels();
+                state.webview_layout();
             }
             state.tabs.touch_active();
             Task::none()
@@ -67,6 +68,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 Activation::Unknown {} => {}
             }
             state.webview_refresh_memory_levels();
+            state.webview_layout();
             Task::none()
         }
         Message::CloseTab(id) => {
@@ -76,6 +78,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             state.sync_address();
             state.webview_drop(id);
             state.webview_refresh_memory_levels();
+            state.webview_layout();
             Task::none()
         }
         Message::NewTab => {
@@ -88,6 +91,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             let _ = state.backend.load(&home);
             state.webview_load(id, &home);
             state.webview_refresh_memory_levels();
+            state.webview_layout();
             Task::none()
         }
         Message::ReloadTab => {
@@ -106,6 +110,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     let _ = state.backend.load(&u);
                     state.webview_load(id, &u);
                     state.webview_refresh_memory_levels();
+                    state.webview_layout();
                 }
             }
             Task::none()
@@ -118,6 +123,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     let _ = state.backend.load(&u);
                     state.webview_load(id, &u);
                     state.webview_refresh_memory_levels();
+                    state.webview_layout();
                 }
             }
             Task::none()
@@ -140,10 +146,12 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             }
             state.split.prune(&state.tabs);
             state.webview_refresh_memory_levels();
+            state.webview_layout();
             Task::none()
         }
         Message::ToggleCompact => {
             state.compact.toggle();
+            state.webview_layout();
             Task::none()
         }
         Message::ToggleSplit => {
@@ -201,6 +209,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 }
             }
             state.webview_refresh_memory_levels();
+            state.webview_layout();
             Task::none()
         }
         Message::IcedEvent(event, status) => {
@@ -222,6 +231,13 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     }
                 }
             }
+            state.webview_layout();
+            Task::none()
+        }
+        #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+        Message::WindowResized(size) => {
+            state.window_size = size;
+            state.webview_layout();
             Task::none()
         }
     }
@@ -256,29 +272,48 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         button(text("💾")).on_press(Message::SaveSession).padding(6),
     ]
     .spacing(8)
-    .align_y(iced::alignment::Vertical::Center);
+    .align_y(iced::alignment::Vertical::Center)
+    .height(NAV_BAR_HEIGHT);
 
-    let current_url = state
-        .tabs
-        .active()
-        .map(|t| t.url.clone())
-        .unwrap_or_else(|| state.config.ui.home_url.clone());
-
-    let content_area = column![
-        nav_bar,
+    // The iced side of the embedding: on Windows + `win-webview2` the real
+    // WebViews are native child HWNDs placed over this rectangle, so the iced
+    // tree only needs a transparent filler of identical geometry. Other
+    // builds show a text panel instead. `cfg!` (not `#[cfg]` inside
+    // `column!`'s argument list, which the macro cannot match) picks the
+    // branch at compile time.
+    let webview_slot: Element<Message> = if cfg!(all(
+        target_os = "windows",
+        feature = "win-webview2"
+    )) {
+        container(text("").size(0))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    } else {
+        let current_url = state
+            .tabs
+            .active()
+            .map(|t| t.url.clone())
+            .unwrap_or_else(|| state.config.ui.home_url.clone());
         container(
-            text(format!("WebView Container [{}] — URL: {current_url}", state.backend.name()))
-                .size(16)
+            text(format!(
+                "WebView Container [{}] — URL: {current_url}",
+                state.backend.name()
+            ))
+            .size(16),
         )
-        .padding(24)
+        .padding(CONTENT_GAP)
         .center_x(Length::Fill)
         .center_y(Length::Fill)
         .width(Length::Fill)
         .height(Length::Fill)
-    ]
-    .spacing(12)
-    .width(Length::Fill)
-    .height(Length::Fill);
+        .into()
+    };
+
+    let content_area = column![nav_bar, webview_slot]
+        .spacing(CONTENT_GAP)
+        .width(Length::Fill)
+        .height(Length::Fill);
 
     let sidebar_width = if state.compact.sidebar_shown() {
         state.config.ui.sidebar_width
@@ -416,6 +451,9 @@ pub fn theme(_state: &AppState) -> iced::Theme {
 pub fn subscription(_state: &AppState) -> Subscription<Message> {
     Subscription::batch(vec![
         iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::Tick),
+        #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+        iced::window::resize_events()
+            .map(|(_id, size)| Message::WindowResized(size)),
         iced::event::listen_with(
             |event, status, _window_id| match event {
                 iced::event::Event::Mouse(iced::mouse::Event::CursorMoved { .. })
