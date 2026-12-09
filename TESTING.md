@@ -9,18 +9,22 @@ template at the bottom as you go.
 ## 1. Getting the binary onto the machine
 
 1. On the WSL box the artifact lands in `dist/`:
-   `zen-rust-browser-windows-x86_64.zip` (exe + this guide).
+   `zen-rust-browser-windows-x86_64.zip` (exe + **`WebView2Loader.dll`** + this guide).
 2. From WSL, browse it in Windows Explorer via
    `\\wsl.localhost\<distro-name>\home\a\projects\development\gui\browser\dist`
    and copy the zip to the Windows machine (simplest path).
-3. Unzip into e.g. `C:\zen-test\`.
+3. Unzip into e.g. `C:\zen-test\` **keeping the three files in the same
+   folder** — `zen-rust-browser.exe`, `WebView2Loader.dll` and `TESTING.md`
+   must all sit together. The loader DLL is a hard runtime dependency (see
+   §2); if you split them apart the exe will not start.
 
 ## 2. Prerequisites
 
 | Requirement | Check |
 |---|---|
 | Windows 11 x64 | (given) |
-| WebView2 Evergreen runtime | PowerShell: `Test-Path "$env:ProgramFiles(x86)\Microsoft\EdgeWebView\Application"` must be `True` (ships with Win11 by default). If missing: install `MicrosoftEdgeWebView2RuntimeX64.exe` from microsoft.com. |
+| **`WebView2Loader.dll` present next to the exe** | The cross-built exe imports `WebView2Loader.dll` (wry links it statically per-arch — it is **not** in the Windows system directories). The zip ships it; confirm `WebView2Loader.dll` sits in the same folder as `zen-rust-browser.exe`. Missing it → the app exits instantly with a DLL-load error. |
+| WebView2 Evergreen runtime | PowerShell: `Test-Path "$env:ProgramFiles(x86)\Microsoft\EdgeWebView\Application"` must be `True` (ships with Win11 by default). If missing: install `MicrosoftEdgeWebView2RuntimeX64.exe` from microsoft.com. This is the actual rendering engine; the loader DLL above just locates it. |
 | SmartScreen | The exe is unsigned → Windows may show *Windows protected your PC*. Click **More info → Run**. |
 | No other browsers open | For the RAM benchmark (T1), close Chrome/Edge/Firefox so Task Manager numbers reflect only this app and its WebView2 helper processes. |
 
@@ -138,8 +142,13 @@ seconds and restore fast. (Quickest way to watch suspension fire without a
 
 - **Ctrl+S** is the only keyboard shortcut today; Ctrl+T/L/W are planned.
 - Glance overlay not yet triggerable (T5.2).
-- The app assumes the WebView2 runtime is present; if it isn't, live-tab
-  content stays blank.
+- **Instant exit / "The application was unable to start correctly"** =
+  `WebView2Loader.dll` not in the exe's folder. Fix: put it next to
+  `zen-rust-browser.exe` (the zip has it). This is the loader DLL, distinct
+  from the Evergreen runtime engine.
+- **Blank tab area but the shell opens fine** = the Evergreen *runtime*
+  (the actual WebView2 engine) is missing. Install
+  `MicrosoftEdgeWebView2RuntimeX64.exe`. The loader DLL alone is not enough.
 - WebView2 cross-compiled binaries can show minor font/scrollbar quirks —
   note anything odd for the follow-up.
 
