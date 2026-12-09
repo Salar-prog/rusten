@@ -133,6 +133,9 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
         }
         Message::SuspendTab(id) => {
             if state.tabs.suspend(id).is_some() {
+                // Capture screenshot before dropping the WebView
+                let shot = state.webview_capture(id);
+                state.tabs.attach_screenshot(id, shot);
                 state.webview_drop(id);
             }
             state.split.prune(&state.tabs);
@@ -191,6 +194,9 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 let suspended: Vec<TabId> = outcomes.iter().map(|o| o.tab_id).collect();
                 state.last_suspend = outcomes;
                 for id in suspended {
+                    // Capture screenshot before dropping the WebView
+                    let shot = state.webview_capture(id);
+                    state.tabs.attach_screenshot(id, shot);
                     state.webview_drop(id);
                 }
             }
@@ -343,10 +349,45 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             .tab(glance.tab)
             .map(|t| t.display_title())
             .unwrap_or_else(|| "Unknown Tab".to_string());
+
+        // Try to get the screenshot preview from the tab (suspended only)
+        let preview: Option<iced::widget::image::Handle> = state
+            .tabs
+            .tab(glance.tab)
+            .and_then(|t| {
+                // Get screenshot from suspended snapshot
+                let screenshot = match &t.state {
+                    crate::tab::state::TabState::Suspended(snap) => snap.screenshot_preview.clone(),
+                    _ => None, // Not suspended
+                };
+                screenshot.map(|png| iced::widget::image::Handle::from_bytes(png))
+            });
+
+        let screenshot_view = if let Some(ref handle) = preview {
+            button(iced::widget::image::viewer(handle.clone()))
+                .width(300)
+                .height(200)
+                .on_press(Message::ActivateTab(glance.tab))
+        } else {
+            button(
+                text("Screenshot unavailable — tab may be too new to capture.")
+                    .size(12)
+            )
+            .width(300)
+            .height(200)
+        };
+
+        let has_screenshot = preview.is_some();
+
         let glance_card = container(
             column![
                 text(format!("Glance Preview: {glance_tab_title}")).size(18),
-                text("Background tab is suspended. Click to restore.").size(12),
+                screenshot_view,
+                text(if has_screenshot {
+                    "Click image to restore and open."
+                } else {
+                    "Background tab is suspended. Click button to restore."
+                }).size(12),
                 row![
                     button(text("Restore & Open"))
                         .on_press(Message::ActivateTab(glance.tab)),

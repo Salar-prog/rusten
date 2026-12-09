@@ -405,6 +405,18 @@ impl AppState {
     #[cfg(not(all(target_os = "windows", feature = "win-webview2")))]
     pub fn webview_refresh_memory_levels(&mut self) {}
 
+    /// Capture a PNG screenshot of a live WebView before it is suspended/dropped.
+    /// Windows + `win-webview2` uses native CapturePreview; other platforms return None.
+    #[cfg(all(target_os = "windows", feature = "win-webview2"))]
+    pub fn webview_capture(&self, id: TabId) -> Option<Vec<u8>> {
+        self.webview.capture(id)
+    }
+
+    #[cfg(not(all(target_os = "windows", feature = "win-webview2")))]
+    pub fn webview_capture(&self, _id: TabId) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Tabs the suspension engine must not touch beyond its normal exemptions
     /// (the active tab and Essentials are handled inside `TabManager`).
     pub fn protected_panes(&self) -> Vec<TabId> {

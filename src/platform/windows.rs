@@ -64,6 +64,15 @@ mod webview2 {
     use crate::tab::TabId;
     use crate::ui::webview_host::WebBackend;
 
+    // Native screenshot capture via ICoreWebView2::CapturePreview (PNG bytes).
+    // This runs while the WebView is still alive — before drop_tab().
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        CapturePreviewCompletedHandler,
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+    };
+    use windows::Win32::System::Com::{IStream, STATSTG, STATFLAG_DEFAULT, STREAM_SEEK_SET};
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+
     /// One native WebView per *live* tab, all sharing a single profile
     /// (`WebContext`) so cookies, cache and logins persist across tabs and
     /// across app restarts.
@@ -143,6 +152,49 @@ mod webview2 {
                 };
                 let _ = view.set_memory_usage_level(level);
             }
+        }
+
+        /// Capture a PNG screenshot of the live WebView via
+        /// `ICoreWebView2::CapturePreview`. Returns `None` if the tab isn't
+        /// live, the engine fails, or the stream read-back fails.
+        ///
+        /// Must be called **before** `drop_tab` for the same `id`.
+        pub fn capture(&self, id: TabId) -> Option<Vec<u8>> {
+            let view = self.views.get(&id)?;
+            let controller = view.controller(); // wry WebViewExtWindows
+            let webview: _ = unsafe { controller.CoreWebView2() }.ok()?;
+            let stream: IStream = unsafe { SHCreateMemStream(None) }?;
+
+            // One-field completed closure: CapturePreviewCompletedHandler(interface, HRESULT)
+            // -> arg_1 = HRESULT -> ClosureArg::Output = windows::core::Result<()>
+            // Completed closure type: Box<dyn FnOnce(windows::core::Result<()>) -> windows::core::Result<()>>
+            CapturePreviewCompletedHandler::wait_for_async_operation(
+                Box::new(move |handler| unsafe {
+                    webview
+                        .CapturePreview(
+                            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+                            &stream,
+                            &handler,
+                        )
+                        .map_err(Into::into) // windows::core::Error -> webview2_com::Error
+                }),
+                Box::new(|r| r), // passthrough: Result<()> -> Result<()>
+            )
+            .ok()?;
+
+            // Read PNG bytes from the grown IStream
+            let mut stat = unsafe { core::mem::zeroed::<STATSTG>() };
+            unsafe { stream.Stat(&mut stat, STATFLAG_DEFAULT) }.ok()?;
+            let size = stat.cbSize as usize;
+            if size == 0 {
+                return None;
+            }
+            let mut buf = vec![0u8; size];
+            unsafe { stream.Seek(0, STREAM_SEEK_SET, None) }.ok()?;
+            if unsafe { stream.Read(buf.as_mut_ptr().cast(), size.try_into().unwrap_or(0), None) }.is_err() {
+                return None;
+            }
+            Some(buf)
         }
     }
 

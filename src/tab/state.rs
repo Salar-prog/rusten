@@ -166,6 +166,14 @@ impl Tab {
             self.title.clone()
         }
     }
+
+    /// Attach a captured screenshot (PNG bytes) to the live snapshot.
+    /// Only takes effect when the tab is currently suspended.
+    pub fn attach_screenshot(&mut self, shot: Option<Vec<u8>>) {
+        if let TabState::Suspended(snap) = &mut self.state {
+            snap.screenshot_preview = shot;
+        }
+    }
 }
 
 impl TabState {

@@ -151,6 +151,14 @@ impl TabManager {
         }
     }
 
+    /// Store a captured screenshot into the suspended tab's snapshot.
+    /// No-op if the tab isn't suspended (live tabs have no snapshot).
+    pub fn attach_screenshot(&mut self, id: TabId, shot: Option<Vec<u8>>) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+            tab.attach_screenshot(shot);
+        }
+    }
+
     pub fn active_id(&self) -> Option<TabId> {
         self.active
     }

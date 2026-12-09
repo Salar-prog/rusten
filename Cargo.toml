@@ -13,7 +13,7 @@ win-webview2 = ["dep:wry"]
 
 [dependencies]
 # UI Framework
-iced = { version = "0.13", features = ["tokio"] }
+iced = { version = "0.13", features = ["tokio", "image"] }
 
 # Core
 tokio = { version = "1", features = ["full"] }
@@ -40,7 +40,13 @@ windows = { version = "0.58", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
+    # Glance screenshot capture: IStream read-back + SHCreateMemStream
+    "Win32_System_Com",
+    "Win32_UI_Shell",
 ] }
+# Direct WebView2 COM calls for ICoreWebView2::CapturePreview (wry has no
+# screenshot wrapper) — pinned to the version wry 0.45 itself uses.
+webview2-com = "0.33"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Needed by wry's GTK backend when the win-webview2-style embedded feature is enabled on Linux
