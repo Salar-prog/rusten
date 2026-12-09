@@ -1,0 +1,27 @@
+# Cross-compile zen-rust-browser for x86_64 Windows from Linux (Docker).
+# No MSVC, no host system installs: rustup gnu target + mingw-w64 linker.
+#
+#   docker build -f build/Dockerfile.win -t zen-browser-winbuild .
+#
+# Then build (mounting the project so the host target/ dir caches results):
+#   cd /home/a/projects/development/gui/browser
+#   docker run --rm -it \
+#     -v "$PWD":/src -v "$PWD/target":/src/target \
+#     -u 1000:1000 -w /src zen-browser-winbuild \
+#     cargo build --release --target x86_64-pc-windows-gnu --features win-webview2
+FROM rust:slim-bookworm
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      gcc-mingw-w64-x86-64 \
+      g++-mingw-w64-x86-64 \
+      binutils-mingw-w64-x86-64 \
+ && rm -rf /var/lib/apt/lists/*
+
+# gnu target keeps rustc/rustup on the default stable toolchain.
+RUN rustup target add x86_64-pc-windows-gnu
+
+# Belt-and-braces: make cargo use the mingw linker for the gnu target.
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+
+WORKDIR /src

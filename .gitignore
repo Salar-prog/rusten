@@ -5,7 +5,13 @@ node_modules/
 
 # Build outputs
 dist/
-build/
+# Ignore the *contents* of build/ (not the dir itself) so the negations below
+# can re-include the Windows cross-build tooling. A trailing-slash `build/`
+# would exclude the whole directory and no negation could re-include a file
+# inside it.
+build/*
+!build/Dockerfile.win
+!build/*.sh
 *.tsbuildinfo
 
 # Environment files

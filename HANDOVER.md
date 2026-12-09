@@ -188,22 +188,31 @@ That is a deliberate, accepted simplification.
 
 ## 7. What's left, in order
 
-1. **Windows runtime validation** (needs a Windows box):
-   - `cargo check --features win-webview2` on the MSVC target (catches any
-     windows 0.58 / webview2-com 0.33 signature drift in `platform/windows.rs`).
-   - Run the app, open 15 tabs, verify the <200 MB / 0 %-CPU targets.
-2. **Embed the real WebView into `view()`:** the content area is still a
-   placeholder `WebView Container` panel. Split View panes are state-only —
-   `SplitState` tracks and protects them from auto-suspend, but
-   multi-pane rendering isn't drawn yet. This is the biggest remaining
-   UI piece.
+1. **Runtime validation on a Windows 11 box** — the *type-check* is done
+   (`65f4fa3`, `cargo check --features win-webview2` exits clean), and a
+   runnable cross-build now exists:
+   - Rebuild artifact: `docker build -f build/Dockerfile.win -t
+     zen-browser-winbuild .` then `docker run --rm -u $(id -u):$(id -g) -v
+     "$PWD":/src -w /src zen-browser-winbuild cargo build --release --target
+     x86_64-pc-windows-gnu --features win-webview2`.
+   - Ship: `target/x86_64-pc-windows-gnu/release/zen-rust-browser.exe`
+     (≈11 MB, unsigned) → `dist/` zip.
+   - Test procedure + report template: **`TESTING.md`** (15-tab RAM
+     benchmark, Essentials, session persistence, Compact Mode, Glance
+     N/A).
+2. **Split View multi-pane rendering** — the single embedded WebView is
+   done (`c3b9df4`); `SplitState` still only tracks/protects panes, the
+   side-by-side panes aren't drawn yet. Biggest remaining UI piece.
 3. **Glance on non-Windows builds:** `webview_capture` returns `None`; the
    overlay degrades to a "screenshot unavailable" card. A Linux fallback
-   (offscreen render or omit-the-image) is undecided.
+   (offscreen render or omit-the-image) is undecided. Glance also has no
+   UI trigger yet (`StartGlance` is never dispatched — T5 in TESTING.md).
 4. **Keyboard shortcuts:** only Ctrl+S (compact toggle) is wired through
    `shortcut()`. Ctrl+T / Ctrl+L / Ctrl+W / Glance shortcut are stubbed in
    comments.
-5. **Cleanup:** the 18 dead-code warnings (`WebBackend::resize`/`close`,
-   `GlanceSource::Shortcut`, `CompactModeState::reveal`, `SplitState::is_active`).
+5. **Cleanup:** the 19 Windows-gated dead-code warnings
+   (`WebBackend::resize`/`close`, `GlanceSource::Shortcut`,
+   `CompactModeState::reveal`, `SplitState::is_active`, unused imports in
+   `suspension/mod.rs` + `tab/mod.rs`, …) followed by another docs update.
 6. **README.md / config.toml examples** still missing from the plan's
    Phase 1 list.
