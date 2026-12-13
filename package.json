@@ -4,11 +4,12 @@
   "private": true,
   "description": "Browser GUI Project - Claude Code configuration replicating opencode setup",
   "scripts": {
-    "dev": "echo 'Add your dev command here'",
-    "build": "echo 'Add your build command here'",
-    "test": "echo 'Add your test command here'",
-    "lint": "echo 'Add your lint command here'",
-    "typecheck": "echo 'Add your typecheck command here'",
+    "dev": "cargo run",
+    "build": "cargo build --release",
+    "build:windows": "docker run --rm -u $(id -u):$(id -g) -v \"$PWD\":/src -w /src zen-browser-winbuild cargo build --release --target x86_64-pc-windows-gnu --features win-webview2",
+    "test": "cargo test",
+    "lint": "cargo clippy --all-features",
+    "typecheck": "cargo check",
     "mcp:install": "npm install -g @fre4x/github @playwright/mcp@latest mcp-fetch-server @modelcontextprotocol/server-filesystem @modelcontextprotocol/server-memory @hypnosis/docker-mcp-server @upstash/context7-mcp@latest @coding-solo/godot-mcp",
     "mcp:list": "claude mcp list",
     "skills:list": "ls -la .claude/skills/"

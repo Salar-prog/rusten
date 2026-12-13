@@ -1,7 +1,10 @@
 # Windows 11 Testing Guide — zen-rust-browser
 
 Build under test: **`zen-rust-browser.exe`** (release, x86_64, WebView2 backend),
-cross-compiled via `build/Dockerfile.win` on the WSL box. Fill in the report
+cross-compiled via `build/Dockerfile.win` on the WSL box. The current shipped
+build is **`dist/zen-rust-browser-windows-diag4.zip`** (commit `85af24f` —
+includes the cosmic-text startup-panic fix) plus **`DIAG.md`** in the zip,
+whose 9-item checklist is a superset of this guide. Fill in the report
 template at the bottom as you go.
 
 ---
@@ -140,6 +143,11 @@ seconds and restore fast. (Quickest way to watch suspension fire without a
 
 ## 5. Known limitations (expect these, don't report as bugs)
 
+- **Silent release exit with no window at all** → two log files are written
+  next to the exe by the release build (`a30218d`):
+  `zen-rust-browser-panic.log` (panic hook) and
+  `zen-rust-browser-startup.log` (`run()` failure). Check both in the exe's
+  folder *before* guessing — they are the first thing to send back.
 - **Ctrl+S** is the only keyboard shortcut today; Ctrl+T/L/W are planned.
 - Glance overlay not yet triggerable (T5.2).
 - **Instant exit / "The application was unable to start correctly"** =
