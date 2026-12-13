@@ -293,10 +293,12 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         target_os = "windows",
         feature = "win-webview2"
     )) {
-        container(iced::widget::space())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        container(
+            iced::widget::Space::new(Length::Fill, Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
     } else {
         let current_url = state
             .tabs
@@ -377,9 +379,11 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             .width(sidebar_width)
             .height(Length::Fill)
     } else {
-        container(iced::widget::space())
-            .width(0)
-            .height(Length::Fill)
+        container(
+            iced::widget::Space::new(Length::Shrink, Length::Fill),
+        )
+        .width(0)
+        .height(Length::Fill)
     };
 
     let main_layout = row![sidebar, content_area]
